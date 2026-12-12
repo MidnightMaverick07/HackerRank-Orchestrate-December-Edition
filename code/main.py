@@ -15,6 +15,7 @@ from campaign.reporting import render, publish
 from evaluation.main import Checker
 from evaluation.output import check_row, reports
 from evaluation.creative import check_creative
+from evaluation.economics import check_values
 from evaluation.optimality import verify
 
 
@@ -57,6 +58,7 @@ def run(root, sample, case_id=None, traces=None, review_dir=None, output=None):
                 row = render(packet, plan)
                 issues.extend(check_row(packet, plan, row))
                 issues.extend(check_creative(packet, plan, row, archive))
+                issues.extend(check_values(packet, row))
                 rows.append(row)
             if issues:
                 errors[req.case_id] = issues

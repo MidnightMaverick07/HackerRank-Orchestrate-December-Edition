@@ -228,6 +228,12 @@ def render(packet, plan):
         ad, scope = d.key
         cite(scope, f"{d.scope['region']} {d.scope['channel']}, eligible={bool(d.scope['eligible'])}, cap USD {d.scope['max_spend_usd']}.")
         cite(i, f"{ad} in {scope}, spend USD {m['spend_usd']}, {d.record['clicks']} clicks from {d.record['impressions']} impressions.")
+        if "unit_contribution_usd" in m:
+            rate = m["unit_contribution_usd"]
+            if req.incentive_cost_usd is not None:
+                cite(req.case_id, f"{ad} uses ${rate:g} per projected outcome after the ${req.incentive_cost_usd} incentive.")
+            else:
+                cite(req.case_id, f"{ad} contribution per qualifying outcome before media is ${rate:g}.")
         if d.outcome:
             cite(d.outcome["report_id"], f"{i} {req.success_event} count {m['qualifying_outcomes']} ({m['primary']['status']}).")
         for audit in [m["secondary"], *m["additional_checks"]]:
@@ -298,7 +304,11 @@ def render(packet, plan):
         for identifier, quote in forecasts.items():
             record = metrics[identifier]
             net = quote["projected_net_usd"]
-            gain = f", net USD {net:.2f}" if net is not None else ""
+            gain = ""
+            if net is not None:
+                unit = record["unit_contribution_usd"]
+                gain = (f" at ${unit:g} each after the ${req.incentive_cost_usd} incentive, "
+                        f"net USD {net:.2f} after media")
             sec = record["secondary"]
             rationale.append(f"{record['ad_variant_id']} at ${quote['quote_usd']:g} projects "
                              f"{quote['projected_outcomes']} whole outcomes{gain}. "
@@ -308,6 +318,17 @@ def render(packet, plan):
                                                 for d in packet.deliveries):
             rationale.append(f"Pooled {arm['qualifying_outcomes']} qualifying outcomes at "
                              f"${arm['cost_per_outcome']} each with {arm['secondary']['value']}% on the protected metric.")
+    if req.objective == "net_value" and not forecasts:
+        for m in metrics.values():
+            key = (m["ad_variant_id"], m["scope"]["scope_id"])
+            if "net_per_media_dollar" not in m or ("exclusions" in m and key not in funded):
+                continue
+            if "terms published" in req.question:
+                rationale.append(f"{key[0]} at ${m['unit_contribution_usd']:g} per unit yields "
+                                 f"${m['primary']['value']:.2f} after historical media spend. Credits are included.")
+            elif key in funded and "reversed" in req.question:
+                rationale.append(f"One reversal for {key[0]} reduces net by ${m['unit_contribution_usd']:g} "
+                                 f"to ${m['net_after_one_reversal_usd']:.2f}.")
     if rejected:
         rationale.append("Exclude " + ", ".join(rejected) + ".")
     if plan["unallocated_budget_usd"]:

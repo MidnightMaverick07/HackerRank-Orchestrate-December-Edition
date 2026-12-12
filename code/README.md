@@ -74,7 +74,7 @@ optimal because lower-return cents can be exchanged within each enclosing cap.
 Crossing groups fail verification. Fixed bookings and two-market packages are
 checked by enumeration including the no-spend option.
 
-The verifier shares the signed contribution and package parsers, media approvals,
+The verifier shares the package parser, media approvals,
 pending-cohort bounds and evidence packet with the planner. It assumes repeated
 placements in this release are assigned batches, with separate SQL checks on
 funded pooled arms. Agreement tests optimization under these inputs. It does
@@ -93,3 +93,11 @@ These checks validate the link to the inspected material. They do not perform
 independent visual recognition. Future caption edits require approval and leave
 the current booking unchanged. For a changed asset, inspect the new creative
 before adding its observation and rerun both splits.
+
+## Financial verification
+
+The evaluator reads signed unit prices separately from the agent, including
+abbreviated prices after the first ad. It checks the effective date and every
+reported net value. Reservation-only prices apply to projected whole outcomes.
+Subtract the incentive once per projected order and the media price once per
+booking. Historical net contributions use settled counts and historical spend.

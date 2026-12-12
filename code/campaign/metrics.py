@@ -70,7 +70,7 @@ def signed_value(req: Request, d: Delivery):
     if terms:
         if terms[1] > req.as_of:
             return None
-        prices = {ad: exact(v) for v, ad in re.findall(r"\$([\d.]+) per qualifying unit for (ad_\d+)", terms[2])}
+        prices = {ad: exact(v) for v, ad in re.findall(r"\$(\d+(?:\.\d+)?) (?:per qualifying unit )?for (ad_\d+)", terms[2])}
         return prices.get(d.ad["ad_id"])  # offer credits already included
     if req.incentive_cost_usd is not None:
         match = d.limit and re.search(r"Contribution is \$([\d.]+) per qualifying order", d.limit["reason"])
@@ -96,10 +96,18 @@ class Observation:
 
     def metric_record(self):
         d = self.delivery
+        economics = {}
+        if self.contribution is not None:
+            economics["unit_contribution_usd"] = display(self.contribution)
+            if self.count is not None and self.spend and self.primary["status"] == "confirmed":
+                net = self.count * self.contribution - self.spend
+                economics["net_per_media_dollar"] = float(round(net / self.spend, 6))
+                if self.count > 0:
+                    economics["net_after_one_reversal_usd"] = display(net - self.contribution)
         return dict(ad_variant_id=d.ad["ad_id"], scope={"scope_id": d.scope["scope_id"]},
                     delivery_id=d.delivery_id, spend_usd=float(self.spend),
                     qualifying_outcomes=self.count, outcome_report_id=d.outcome and d.outcome["report_id"],
-                    primary=self.primary, secondary=self.secondary, additional_checks=self.additional)
+                    primary=self.primary, secondary=self.secondary, additional_checks=self.additional, **economics)
 
 
 def observe(req, d):
@@ -114,8 +122,14 @@ def observe(req, d):
         elif req.objective == "max_confirmed_outcomes":
             value = count
         elif req.objective == "net_value" and contribution is not None:
-            value = count * contribution - spend
-        if value is not None:
+            if req.incentive_cost_usd is not None and d.limit and spend > 0 and d.limit["max_spend_usd"]:
+                # These terms are explicitly restricted to the new reservation.
+                quote = exact(d.limit["max_spend_usd"])
+                value = floor(quote * count / spend) * contribution - quote
+                status = "projected"
+            else:
+                value = count * contribution - spend
+        if value is not None and status != "projected":
             status = "confirmed"
     elif d.outcome and d.outcome["settles_on"]:
         status = "pending"

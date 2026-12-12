@@ -74,7 +74,7 @@ def reports(folder, rows, errors):
     with (folder / "evaluation.md").open("x", encoding="utf-8") as stream:
         stream.write("# Automated campaign review\n\nChecks cover cutoff-linked citations, reported metrics, "
                      "assignment IDs, media hashes, playback intervals, test arithmetic, funded eligibility, spending constraints and objective value. "
-                     "The value check assumes the supplied creative decisions, bounds and signed economics.\n\n"
+                     "Signed contribution rates are checked separately. The value check shares creative decisions and cohort bounds.\n\n"
                      "| Case | Automated verdict | Sources | Metrics | Comparisons | Unallocated USD |\n"
                      "|---|---|---:|---:|---:|---:|\n")
         for row in rows:

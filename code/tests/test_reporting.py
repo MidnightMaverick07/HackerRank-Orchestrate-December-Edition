@@ -1,4 +1,7 @@
 import csv
+from dataclasses import replace
+from campaign.metrics import signed_value
+from evaluation.economics import check_values, unit_value
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -120,6 +123,41 @@ class Reporting(TestCase):
         test["ad_variant_id"] = "ad_24"
         test["scope_id"] = trace["proposal"]["allocations"][0]["scope"]["scope_id"]
         self.assertIn("wrong second variant", self.creative_errors("case_264", trace))
+
+    def test_shortened_contribution_terms(self):
+        for number, winner in [(36, "ad_09"), (44, "ad_50"), (158, "ad_123"),
+                               (296, "ad_124"), (532, "ad_11"), (569, "ad_51")]:
+            with self.subTest(case=number):
+                row = self.trace(f"case_{number}")["recommendation"]
+                self.assertEqual(row["allocations_json"][0]["ad_variant_id"], winner)
+                values = sorted(m["unit_contribution_usd"] for m in row["decision_metrics_json"])
+                self.assertEqual(values, [22 if number < 200 else 18, 25])
+
+    def test_decimal_and_future_terms(self):
+        req = self.cases["case_296"]
+        second = next(d for d in self.archive.packet(req).deliveries if d.key[0] == "ad_124")
+        updated = replace(req, question=req.question.replace("$25 for", "$25.75 for"))
+        for parser in (signed_value, unit_value):
+            self.assertEqual(parser(updated, second), 25.75)
+            self.assertIsNone(parser(replace(updated, as_of="2026-06-15"), second))
+
+    def test_reservation_only_incentive(self):
+        row = self.trace("case_145")["recommendation"]
+        packet = self.archive.packet(self.cases["case_145"])
+        record = next(m for m in row["decision_metrics_json"] if m["ad_variant_id"] == "ad_92")
+        self.assertEqual(record["primary"]["status"], "projected")
+        self.assertEqual(record["primary"]["value"], 18 * (28 - 2) - 125)
+        record["forecast"]["projected_outcomes"] += 1
+        self.assertIn("reservation forecast mismatch", check_values(packet, row))
+
+    def test_detect_missing_second_price(self):
+        row = self.trace("case_296")["recommendation"]
+        packet = self.archive.packet(self.cases["case_296"])
+        record = next(m for m in row["decision_metrics_json"] if m["ad_variant_id"] == "ad_124")
+        del record["unit_contribution_usd"]
+        record["primary"]["value"] = None
+        self.assertIn("wrong unit contribution", check_values(packet, row))
+        self.assertIn("net value mismatch", check_values(packet, row))
 
     def test_failed_publish_preserves_previous_file(self):
         row = self.trace("case_433")["recommendation"]

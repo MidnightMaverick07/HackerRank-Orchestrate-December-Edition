@@ -8,7 +8,7 @@ from fractions import Fraction
 from math import floor
 import re
 
-from campaign.metrics import signed_value
+from .economics import unit_value
 from campaign.portfolio import parse_quote
 
 
@@ -119,7 +119,7 @@ def verify(packet, plan):
         if n < (int(threshold[1]) if threshold else 1) or spend <= 0:
             continue
         ceiling = cap(d, budget)
-        value = signed_value(req, d)
+        value = unit_value(req, d)
         if req.objective == "net_value" and value is None:
             continue
         if fixed:
