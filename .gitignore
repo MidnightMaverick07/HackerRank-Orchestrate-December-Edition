@@ -1,0 +1,14 @@
+/log.txt
+/agent-trace/
+/submission-stage/
+/*.zip
+/output.csv
+/code/traces/
+/runs/
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
