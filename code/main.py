@@ -5,13 +5,14 @@ import json
 from pathlib import Path
 
 from campaign.audit import inspect
+from campaign.creative import contrasts, describe, export_review
 from campaign.comparisons import reconstruct
 from campaign.evidence import Archive, requests
 from campaign.planner import propose
 from evaluation.main import Checker
 
 
-def run(root, sample, case_id=None, traces=None):
+def run(root, sample, case_id=None, traces=None, review_dir=None):
     archive = Archive(root)
     selected = requests(root, sample)
     if case_id:
@@ -31,6 +32,10 @@ def run(root, sample, case_id=None, traces=None):
             packet = archive.packet(req)
             plan = propose(packet)
             plan["assigned_arms"] = reconstruct(packet)
+            plan["contrasts"] = contrasts(packet)
+            plan["creatives"] = {d.delivery_id: describe(d) for d in packet.deliveries + packet.peers}
+            if review_dir:
+                export_review(archive, packet, review_dir)
             issues = checker.check(req, plan)
             if issues:
                 errors[req.case_id] = issues
@@ -56,13 +61,16 @@ def main():
     parser.add_argument("--mode", choices=["inspect", "sample", "diagnose"], default="inspect")
     parser.add_argument("--case")
     parser.add_argument("--traces", type=Path)
+    parser.add_argument("--review-dir", type=Path, help="Export one case's playback evidence to a new folder")
     args = parser.parse_args()
+    if args.review_dir and (not args.case or args.mode == "inspect"):
+        parser.error("--review-dir requires a case in sample or diagnose mode")
     if args.mode == "inspect":
         if args.case or args.traces:
             parser.error("--case and --traces require sample or diagnose")
         result = inspect(Archive(args.dataset))
     else:
-        result = run(args.dataset, args.mode == "sample", args.case, args.traces)
+        result = run(args.dataset, args.mode == "sample", args.case, args.traces, args.review_dir)
     print(json.dumps(result, indent=2, sort_keys=True))
     if result.get("check_failures"):
         raise SystemExit(1)
