@@ -10,6 +10,7 @@ from campaign.creative import contrasts, describe, export_review
 from campaign.comparisons import reconstruct
 from campaign.evidence import Archive, requests
 from campaign.planner import propose
+from campaign.experiments import proposal
 from evaluation.main import Checker
 
 
@@ -33,6 +34,7 @@ def run(root, sample, case_id=None, traces=None, review_dir=None):
         for req in selected:
             packet = archive.packet(req)
             plan = propose(packet, reviewer)
+            plan["experiment"] = proposal(packet, plan) if plan["allocations"] is not None else None
             plan["assigned_arms"] = reconstruct(packet)
             plan["contrasts"] = contrasts(packet)
             plan["creatives"] = {d.delivery_id: describe(d) for d in packet.deliveries + packet.peers}
