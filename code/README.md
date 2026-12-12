@@ -29,4 +29,26 @@ worked plans enter only the sample checker.
 
 ## Remaining release work
 
-Complete visual and audio adjudication, multi-delivery authorization, proposed test feasibility, evidence-backed explanations, output serialization, full agent verdicts and usage reporting. No submission CSV or final reports are produced by these development commands.
+Extend visual and audio adjudication, proposed test feasibility, evidence-backed explanations, output serialization, full agent verdicts and usage reporting. No submission CSV or final reports are produced by these development commands.
+
+## Reviewed assets and pooled results
+
+The diagnostic CLI uses a local annotation catalog in `campaign/observations.json`.
+These are manually reviewed visual observations of release media, indexed by ordered
+SHA-256 digests and recorded coverage. Timestamps are approximate seek positions
+in the original video. Empty coverage describes the source asset only.
+To reproduce the review, export frames with `--review-dir` and inspect the
+manifest, linked stills and original video around the cited positions.
+For a new asset, review the relevant windows or gallery order before adding
+a new observation. An unknown asset in a gated placement defers the proposal.
+
+The placement rules combine signed wording, copy and CTA with the catalog.
+They cover the current release templates. This version does not automatically
+interpret unseen media. A matching visual cue cannot override a failed metric.
+The checker verifies the presence of approval but does not independently judge
+the visual interpretation.
+
+Repeated deliveries require matching assignment records. The planner uses the
+combined spend and qualifying counts of a supported arm and weights the secondary
+rate by cohort size. The checker separately retrieves the arm membership and
+latest reports from the SQLite files. Unsettled treatments stay unfunded.

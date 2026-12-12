@@ -6,6 +6,7 @@ import re
 
 from .metrics import exact, observe, display, worst_case
 from .portfolio import portfolio
+from .comparisons import reconstruct
 
 
 def cents(usd):
@@ -87,7 +88,7 @@ def reasons(obs, minimum):
     return failures
 
 
-def propose(packet):
+def propose(packet, reviewer=None):
     req = packet.request
     budget = cents(req.budget_usd)
     minimum = re.search(r"at least (\d+) confirmed outcomes", req.question)
@@ -114,7 +115,11 @@ def propose(packet):
                 int(handoff[1]), int(cohort[1]) - int(cohort[2]), int(cohort[1]), req.secondary_limit_pct)
         else:
             review.append("bounded_pending_authorization")
-    if len(set(d.key for d in packet.deliveries)) != len(packet.deliveries):
+    groups = {}
+    for obs in observations:
+        groups.setdefault(obs.delivery.key, []).append(obs)
+    repeated = {k: v for k, v in groups.items() if len(v) > 1}
+    if repeated:
         review.append("multiple_deliveries_per_placement")
     if any(d.assignments for d in packet.deliveries):
         review.append("completed_comparison")
@@ -128,12 +133,60 @@ def propose(packet):
         if "creative_clearance" not in review:
             review.append("creative_clearance")
 
+    clearance = {}
+    if reviewer and "creative_clearance" in review:
+        clearance = reviewer.check(packet)
+        if clearance and all(c["approved"] is not None for c in clearance.values()):
+            review.remove("creative_clearance")
+
     excluded, forecasts, lines = {}, {}, []
+    pooled = []
+    if repeated and not fixed and req.objective == "cost_per_outcome":
+        arms = [arm for test in reconstruct(packet).values() for arm in test.values()]
+        resolved = 0
+        for (ad, scope), members in repeated.items():
+            ids = {m.delivery.delivery_id for m in members}
+            matches = [a for a in arms if set(a["delivery_ids"]) == ids]
+            if len(matches) != 1 or any(m.additional for m in members):
+                continue
+            arm = matches[0]
+            if arm["status"] not in ("pooled", "unsettled_outcomes"):
+                continue
+            limit = members[0].delivery.limit
+            if limit and limit["remaining_capacity"] is not None:
+                continue
+            resolved += 1
+            pooled.append(arm)
+            failure = None
+            if arm["status"] != "pooled":
+                failure = "unsettled_arm"
+            elif any(not m.delivery.scope["eligible"] for m in members):
+                failure = "ineligible"
+            elif any(clearance.get(i, {}).get("approved") is False for i in ids):
+                failure = "creative_mismatch"
+            elif arm["secondary"]["meets_limit"] is not True:
+                failure = "pooled_guardrail"
+            elif arm["qualifying_outcomes"] < minimum or not arm["spend_usd"]:
+                failure = "insufficient_pooled_outcomes"
+            if failure:
+                for identifier in sorted(ids):
+                    excluded[identifier] = [failure]
+            else:
+                cap = limit and limit["max_spend_usd"]
+                lines.append(Line(ad, scope, cents(cap) if cap is not None else budget,
+                                  arm["qualifying_outcomes"] / sum(m.spend for m in members)))
+        if resolved == len(repeated):
+            review.remove("multiple_deliveries_per_placement")
+
     for obs in observations:
         d = obs.delivery
+        if d.key in repeated:
+            continue
         ad, scope = d.key
         limit = d.limit
         why = reasons(obs, minimum)
+        if clearance.get(d.delivery_id, {}).get("approved") is False:
+            why.append("creative_mismatch")
         if d.delivery_id in bounds:
             why.remove(req.secondary_metric + ":pending")
             if not bounds[d.delivery_id]["meets_limit"]:
@@ -181,6 +234,6 @@ def propose(packet):
         allocations = [dict(ad_variant_id=line.ad, scope={"scope_id": line.scope}, allocation_usd=n / 100)
                        for line, n in zip(lines, amounts) if n]
         balance = (budget - sum(amounts)) / 100
-    return dict(case_id=req.case_id, review=review, excluded=excluded, bounds=bounds,
+    return dict(case_id=req.case_id, review=review, clearance=clearance, pooled=pooled, excluded=excluded, bounds=bounds,
                 metrics=[o.metric_record() for o in observations], forecasts=forecasts,
                 allocations=allocations, unallocated_budget_usd=balance)

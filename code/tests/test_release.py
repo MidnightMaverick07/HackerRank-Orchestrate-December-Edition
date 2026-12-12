@@ -149,3 +149,32 @@ class Release(TestCase):
             self.cases["case_293"], {("ad_13", "Seattle"): 42}))
         self.assertIn("shared cap", check_cross_line_rules(
             self.cases["case_82"], {("ad_135", "N"): 72, ("ad_136", "W"): 39}))
+
+    def test_reviewed_creatives_and_guardrails(self):
+        from campaign.clearance import Reviewer
+        reviewer = Reviewer(self.archive)
+        for name, winner in [("case_71", "ad_200"), ("case_192", "ad_201"),
+                             ("case_638", "ad_188"), ("case_639", None),
+                             ("case_513", None), ("case_58", "ad_131"),
+                             ("case_161", "ad_92"), ("case_449", "ad_173")]:
+            with self.subTest(case=name):
+                plan = propose(self.packet(name), reviewer)
+                self.assertEqual([x["ad_variant_id"] for x in plan["allocations"]],
+                                 [winner] if winner else [])
+
+    def test_stale_window_defers(self):
+        from campaign.clearance import Reviewer
+        packet = self.packet("case_71")
+        first, *others = packet.deliveries
+        changed = replace(first, segments=first.segments[1:])
+        plan = propose(replace(packet, deliveries=(changed, *others)), Reviewer(self.archive))
+        self.assertIsNone(plan["allocations"])
+
+    def test_independent_pooled_check(self):
+        checker = Checker(ROOT, False)
+        self.addCleanup(checker.close)
+        packet = self.packet("case_107")
+        plan = propose(packet)
+        self.assertFalse(checker.check(packet.request, plan))
+        plan["pooled"][0]["qualifying_outcomes"] += 1
+        self.assertIn("incorrect pooled results", checker.check(packet.request, plan))

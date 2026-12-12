@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from campaign.audit import inspect
+from campaign.clearance import Reviewer
 from campaign.creative import contrasts, describe, export_review
 from campaign.comparisons import reconstruct
 from campaign.evidence import Archive, requests
@@ -23,6 +24,7 @@ def run(root, sample, case_id=None, traces=None, review_dir=None):
         if traces.resolve().is_relative_to(root.resolve()):
             raise ValueError("Trace directory cannot be inside dataset")
         traces.mkdir(parents=True, exist_ok=True)
+    reviewer = Reviewer(archive)
     checker = Checker(root, sample)
     errors, held = {}, []
     try:
@@ -30,7 +32,7 @@ def run(root, sample, case_id=None, traces=None, review_dir=None):
             raise ValueError("Worked plan ID mismatch")
         for req in selected:
             packet = archive.packet(req)
-            plan = propose(packet)
+            plan = propose(packet, reviewer)
             plan["assigned_arms"] = reconstruct(packet)
             plan["contrasts"] = contrasts(packet)
             plan["creatives"] = {d.delivery_id: describe(d) for d in packet.deliveries + packet.peers}
