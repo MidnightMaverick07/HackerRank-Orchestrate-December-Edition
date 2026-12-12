@@ -223,9 +223,13 @@ def propose(packet, reviewer=None):
     # Some cases require authorization evidence beyond historical line metrics.
     # A deferred proposal has no amounts, distinct from an affirmative no-spend decision.
     blocked = [r for r in review if r != "completed_comparison"]
+    ranking = []
     allocations, balance = None, None
     if not blocked:
         lines.sort(key=lambda x: (-x.gain, x.ad, x.scope))
+        for line in lines:
+            ranking.append(dict(ad=line.ad, scope=line.scope, score=float(line.gain),
+                                line_cap=line.cap / 100, scope_cap=caps.get(line.scope, budget) / 100))
         if fixed:
             lines = lines[:1]
             amounts = [line.cap for line in lines]
@@ -234,6 +238,7 @@ def propose(packet, reviewer=None):
         allocations = [dict(ad_variant_id=line.ad, scope={"scope_id": line.scope}, allocation_usd=n / 100)
                        for line, n in zip(lines, amounts) if n]
         balance = (budget - sum(amounts)) / 100
-    return dict(case_id=req.case_id, review=review, clearance=clearance, pooled=pooled, excluded=excluded, bounds=bounds,
+    return dict(case_id=req.case_id, review=review, clearance=clearance, ranking=ranking,
+                shared_caps=[dict(ads=list(ids), usd=limit / 100) for ids, limit in shared], pooled=pooled, excluded=excluded, bounds=bounds,
                 metrics=[o.metric_record() for o in observations], forecasts=forecasts,
                 allocations=allocations, unallocated_budget_usd=balance)

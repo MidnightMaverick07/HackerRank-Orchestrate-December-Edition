@@ -28,6 +28,7 @@ def comparisons(packet, plan, metrics, cite):
         rows = [r for d in packet.deliveries for r in d.assignments if r["comparison_id"] == test]
         contrast = plan["contrasts"][test]
         findings = []
+        comparable = []
         for name, arm in arms.items():
             ids = arm["delivery_ids"]
             if arm["status"] == "pooled":
@@ -35,13 +36,36 @@ def comparisons(packet, plan, metrics, cite):
                                 primary=dict(name="cost_per_outcome", value=arm["cost_per_outcome"],
                                              unit="USD", status="confirmed"))
                 detail = result(combined)
+                comparable.append((name, combined))
             else:
                 detail = " ".join(result(metrics[i]) for i in ids)
+                if len(ids) == 1:
+                    comparable.append((name, metrics[ids[0]]))
                 if len(ids) > 1:
                     detail += " Keep blocks separate due to " + arm["status"].replace("_", " ") + "."
-            findings.append(name + " " + detail)
-        if contrast["flags"] or len(contrast["observed_changes"]) != 1:
-            findings.append("Treat this as a comparison of whole deliveries. Isolated creative lift is unproven.")
+            ads = ", ".join(dict.fromkeys(metrics[i]["ad_variant_id"] for i in ids))
+            findings.append(f"{name} ({ads}) {detail}")
+        if len(comparable) == 2:
+            (left, first), (right, second) = comparable
+            for key, unit in (("primary", first["primary"]["unit"]), ("secondary", "percentage points")):
+                a, b = first[key], second[key]
+                if a["status"] == b["status"] == "confirmed" and None not in (a["value"], b["value"]):
+                    delta = b["value"] - a["value"]
+                    findings.append(f"{right} minus {left} on reported {a['name']} was {delta:+.2f} {unit}.")
+                elif "pending" in (a["status"], b["status"]):
+                    findings.append(f"Wait for {a['name']} to settle before declaring a winner.")
+        flags = contrast["flags"]
+        changes = contrast["observed_changes"]
+        if "assignment_concern" in flags:
+            findings.append(rows[0]["assignment_method"])
+        if "unknown_video_coverage" in flags:
+            findings.append("Playback windows are unverified.")
+        if flags or len(changes) != 1:
+            findings.append("Compare whole deliveries only. The evidence cannot isolate a single creative effect.")
+        elif changes == ["copy"]:
+            findings.append("Copy is the only observed difference. Any lift applies to this tested audience and placement.")
+        else:
+            findings.append(f"The recorded difference is {changes[0]}. Restrict the comparison to these versions.")
         findings.append("Rollout selection " + (", ".join(a["ad_variant_id"] for a in plan["allocations"]) or "none") + ".")
         cite(test, " ".join(dict.fromkeys(r["assignment_method"] for r in rows)))
         records.append(dict(status="analyzed", comparison_id=test, arms=list(arms),
@@ -108,6 +132,53 @@ def benchmark(packet, cite, creative):
     return f"{a} {b} {conclusion}. Only client outcomes determine spend."
 
 
+def allocation_reason(req, plan, funded):
+    """Compare feasible returns on a consistent basis and explain binding caps."""
+    forecasts = plan["forecasts"]
+    if isinstance(forecasts, list):
+        alternatives = []
+        for option in forecasts:
+            if option["allocations"] == plan["allocations"]:
+                continue
+            label = " + ".join(f"{x['region']} ${x['cost']}" for x in option["legs"])
+            limits = ", ".join(v.replace("_", " ") for v in option["violations"])
+            alternatives.append(f"{label} projects {option['orders']} orders" +
+                                (f" (fails {limits})" if limits else ""))
+        return "Other options. " + ". ".join(alternatives) + "."
+    ranking = plan["ranking"]
+    if forecasts or not ranking:
+        return ""
+    notes = []
+    if len(ranking) > 1:
+        if req.objective == "cost_per_outcome":
+            label = "Historical cost per qualifying outcome, lowest first"
+            values = [f"${1 / item['score']:.2f}" for item in ranking]
+        elif req.objective == "net_value":
+            label = "Net contribution per media dollar, highest first"
+            values = [f"${item['score']:.4f}" for item in ranking]
+        else:
+            label = "Historical qualifying outcomes per $100, highest first"
+            values = [f"{100 * item['score']:.2f}" for item in ranking]
+        notes.append(label + " — " + ", ".join(
+            f"{line['ad']} in {line['scope']} {value}" for line, value in zip(ranking, values)) + ".")
+    for group in plan["shared_caps"]:
+        spend = sum(v for (ad, _), v in funded.items() if ad in group["ads"])
+        if round(spend, 2) == group["usd"]:
+            notes.append(f"{' and '.join(group['ads'])} reach the shared ${group['usd']:g} cap.")
+    full = set()
+    for line in ranking:
+        ad, scope = line["ad"], line["scope"]
+        spend = funded.get((ad, scope), 0)
+        total = sum(v for (_, s), v in funded.items() if s == scope)
+        if spend and line["scope_cap"] < req.budget_usd and round(total, 2) == line["scope_cap"]:
+            if scope not in full:
+                notes.append(f"{scope} reaches its ${total:g} limit.")
+                full.add(scope)
+        elif spend and spend == line["line_cap"] and spend < req.budget_usd:
+            notes.append(f"{ad} in {scope} reaches its ${spend:g} capacity.")
+    return " ".join(notes)
+
+
 def render(packet, plan):
     req = packet.request
     refs = {}
@@ -136,7 +207,7 @@ def render(packet, plan):
         if d.limit:
             cite(d.limit["limit_id"], d.limit["reason"])
         if i in plan.get("bounds", {}):
-            m["secondary"]["bounds"] = plan["bounds"][i]
+            m["secondary"] = dict(m["secondary"], bounds=plan["bounds"][i])
         if isinstance(forecasts, dict) and i in forecasts:
             m["forecast"] = dict(forecasts[i], status="projected")
         if i in plan["excluded"]:
@@ -168,6 +239,9 @@ def render(packet, plan):
     rationale = ["Book " + ", ".join(reasons) + "." if reasons else "Hold the entire budget.",
                  f"Optimize {req.objective} for {req.success_event} with {req.secondary_metric} "
                  f"{req.secondary_operator} {req.secondary_limit_pct}%."]
+    rationale.append(allocation_reason(req, plan, funded))
+    for group in plan.get("shared_caps", []):
+        cite(req.case_id, f"Shared limit for {', '.join(group['ads'])} is USD {group['usd']:g} at cutoff.")
     if isinstance(forecasts, list):
         for option in forecasts:
             if option["allocations"] == plan["allocations"]:
@@ -184,10 +258,17 @@ def render(packet, plan):
                     bound = m["secondary"]["bounds"]
                     rationale.append(f"Pending cohort spans {bound['best_pct']}% to {bound['worst_pct']}%. "
                                      f"Even the worst case clears the limit.")
-                if "forecast" in m:
-                    rationale.append(f"{d.key[0]} projects {m['forecast']['projected_outcomes']} outcomes.")
-                elif not any(d.delivery_id in arm["delivery_ids"] for arm in plan["pooled"]):
+                if "forecast" not in m and not any(d.delivery_id in arm["delivery_ids"] for arm in plan["pooled"]):
                     rationale.append(result(m))
+    if isinstance(forecasts, dict) and forecasts:
+        for identifier, quote in forecasts.items():
+            record = metrics[identifier]
+            net = quote["projected_net_usd"]
+            gain = f", net USD {net:.2f}" if net is not None else ""
+            sec = record["secondary"]
+            rationale.append(f"{record['ad_variant_id']} at ${quote['quote_usd']:g} projects "
+                             f"{quote['projected_outcomes']} whole outcomes{gain}. "
+                             f"Historical {sec['name']} {sec['value']}% ({sec['status']}).")
     for arm in plan.get("pooled", []):
         if arm["status"] == "pooled" and any(d.key in funded and d.delivery_id in arm["delivery_ids"]
                                                 for d in packet.deliveries):
@@ -196,7 +277,13 @@ def render(packet, plan):
     if rejected:
         rationale.append("Exclude " + ", ".join(rejected) + ".")
     if plan["unallocated_budget_usd"]:
-        rationale.append(f"Hold ${plan['unallocated_budget_usd']:g} until additional eligible capacity or qualifying evidence clears the limits.")
+        balance = plan["unallocated_budget_usd"]
+        if isinstance(forecasts, list):
+            rationale.append(f"Hold ${balance:g}. Overlapping bookings cannot be combined with the bundle or prorated.")
+        elif forecasts and funded:
+            rationale.append(f"Hold ${balance:g}. Only one complete reservation is permitted.")
+        else:
+            rationale.append(f"Hold ${balance:g} until additional eligible capacity or qualifying evidence clears the limits.")
     test = plan["experiment"]
     if test:
         if "estimated_cost_usd" in test:

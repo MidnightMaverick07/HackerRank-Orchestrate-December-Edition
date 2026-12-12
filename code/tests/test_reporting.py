@@ -50,6 +50,21 @@ class Reporting(TestCase):
         self.assertIn("192 qualifying", self.trace("case_412")["recommendation"]["rationale"])
         self.assertIn("worst case", self.trace("case_642")["recommendation"]["rationale"])
 
+    def test_explain_rank_and_caps(self):
+        rationale = self.trace("case_332")["recommendation"]["rationale"]
+        for term in ("$4.83", "$6.45", "shared $105 cap", "$70 capacity"):
+            self.assertIn(term, rationale)
+        booking = self.trace("case_197")["recommendation"]["rationale"]
+        self.assertIn("20 whole outcomes", booking)
+        self.assertIn("32 whole outcomes", booking)
+        self.assertIn("Only one complete reservation", booking)
+
+    def test_explain_confounding_and_pending(self):
+        for name, phrase in [("case_596", "household overlap"), ("case_561", "to settle"),
+                             ("case_612", "Compare whole deliveries only")]:
+            record = self.trace(name)["recommendation"]["comparisons_json"][0]
+            self.assertIn(phrase, record["finding"])
+
     def test_failed_publish_preserves_previous_file(self):
         row = self.trace("case_433")["recommendation"]
         target = self.folder / "previous.csv"
