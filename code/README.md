@@ -79,3 +79,17 @@ pending-cohort bounds and evidence packet with the planner. It assumes repeated
 placements in this release are assigned batches, with separate SQL checks on
 funded pooled arms. Agreement tests optimization under these inputs. It does
 not validate the underlying creative judgments or predict future performance.
+
+## Creative verification
+
+The verification pass re-reads the ordered asset bytes, reconstructs the union
+of reported playback intervals and checks each cited video observation against
+those intervals. A reference to a source video with no segment history has
+unknown delivery coverage. The pass checks exact CTA and audience settings,
+reported segment engagement, locked copy, caption-only placements, signed
+crop instructions and requests to test a specific second variant.
+
+These checks validate the link to the inspected material. They do not perform
+independent visual recognition. Future caption edits require approval and leave
+the current booking unchanged. For a changed asset, inspect the new creative
+before adding its observation and rerun both splits.

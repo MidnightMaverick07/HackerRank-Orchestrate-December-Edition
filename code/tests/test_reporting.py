@@ -7,6 +7,7 @@ from unittest import TestCase
 from campaign.evidence import Archive, requests
 from campaign.reporting import FIELDS, publish
 from evaluation.output import check_row
+from evaluation.creative import check_creative
 from main import run
 
 ROOT = Path(__file__).resolve().parents[2] / "dataset"
@@ -64,6 +65,61 @@ class Reporting(TestCase):
                              ("case_612", "Compare whole deliveries only")]:
             record = self.trace(name)["recommendation"]["comparisons_json"][0]
             self.assertIn(phrase, record["finding"])
+
+    def creative_errors(self, name, trace):
+        packet = self.archive.packet(self.cases[name])
+        return check_creative(packet, trace["proposal"], trace["recommendation"], self.archive)
+
+    def test_caption_only_and_video_are_distinct(self):
+        trace = self.trace("case_570")
+        test = trace["recommendation"]["comparisons_json"][-1]
+        self.assertEqual(test["ad_variant_id"], "ad_12")
+        self.assertIn("pickup time", test["treatment_copy"])
+        test["ad_variant_id"] = "ad_13"
+        self.assertIn("test conflicts with approval", self.creative_errors("case_570", trace))
+        video = self.trace("case_236")["recommendation"]
+        self.assertIn("244/6772", video["creative_recommendations_json"][-1]["reference"])
+        self.assertIn("unchanged caption", video["comparisons_json"][-1]["held_fixed"])
+
+    def test_window_and_gallery_identity(self):
+        trace = self.trace("case_71")
+        cue = next(iter(trace["proposal"]["clearance"].values()))["observation"]
+        cue["detail"] = "00:19.000 Outside the delivered cut."
+        self.assertIn("cue outside playback", self.creative_errors("case_71", trace))
+        trace = self.trace("case_303")
+        for gate in trace["proposal"]["clearance"].values():
+            gate["observation"]["assets"].reverse()
+        self.assertIn("unverified media or order", self.creative_errors("case_303", trace))
+
+    def test_language_and_confounding(self):
+        isolated = self.trace("case_640")["recommendation"]["comparisons_json"][0]["finding"]
+        self.assertIn("te-IN", isolated)
+        self.assertIn("isolates this translation", isolated)
+        bundled = self.trace("case_641")["recommendation"]["comparisons_json"][0]["finding"]
+        self.assertIn("translation and CTA effects cannot be separated", bundled)
+        trace = self.trace("case_455")
+        test = trace["recommendation"]["comparisons_json"][-1]
+        self.assertIn("మీ పిన్ కోడ్", test["treatment_copy"])
+        test["treatment_copy"] = "Check your PIN code."
+        self.assertIn("test removes approved copy", self.creative_errors("case_455", trace))
+
+    def test_locked_crop_and_rerun(self):
+        trace = self.trace("case_52")
+        test = trace["recommendation"]["comparisons_json"][-1]
+        self.assertEqual(test["treatment_ad_variant_id"], "ad_167")
+        test["treatment_copy"] = "Unauthorized replacement"
+        self.assertIn("modified locked caption", self.creative_errors("case_52", trace))
+        self.assertIn("mandatory full image", self.trace("case_639")["recommendation"]["rationale"])
+        self.assertIn("2026-09-01", self.trace("case_58")["recommendation"]["comparisons_json"][0]["finding"])
+
+    def test_requested_second_variant(self):
+        trace = self.trace("case_264")
+        test = trace["recommendation"]["comparisons_json"][-1]
+        self.assertEqual(test["ad_variant_id"], "ad_25")
+        self.assertIn("banking", test["varied"][0])
+        test["ad_variant_id"] = "ad_24"
+        test["scope_id"] = trace["proposal"]["allocations"][0]["scope"]["scope_id"]
+        self.assertIn("wrong second variant", self.creative_errors("case_264", trace))
 
     def test_failed_publish_preserves_previous_file(self):
         row = self.trace("case_433")["recommendation"]

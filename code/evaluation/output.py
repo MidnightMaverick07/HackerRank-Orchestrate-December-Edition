@@ -73,7 +73,7 @@ def reports(folder, rows, errors):
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / "evaluation.md").open("x", encoding="utf-8") as stream:
         stream.write("# Automated campaign review\n\nChecks cover cutoff-linked citations, reported metrics, "
-                     "assignment IDs, test arithmetic, funded eligibility, spending constraints and objective value. "
+                     "assignment IDs, media hashes, playback intervals, test arithmetic, funded eligibility, spending constraints and objective value. "
                      "The value check assumes the supplied creative decisions, bounds and signed economics.\n\n"
                      "| Case | Automated verdict | Sources | Metrics | Comparisons | Unallocated USD |\n"
                      "|---|---|---:|---:|---:|---:|\n")

@@ -56,12 +56,41 @@ def comparisons(packet, plan, metrics, cite):
                     findings.append(f"Wait for {a['name']} to settle before declaring a winner.")
         flags = contrast["flags"]
         changes = contrast["observed_changes"]
+        members = [d for d in packet.deliveries if any(x["comparison_id"] == test for x in d.assignments)]
+        if "unsettled_outcome" in flags:
+            pending = sorted({d.outcome["settles_on"] for d in members if d.outcome and
+                              d.outcome["count"] is None and d.outcome["settles_on"]})
+            findings.append("Await qualifying outcome reconciliation" +
+                            (" on " + ", ".join(pending) if pending else "") + " before pooling.")
         if "assignment_concern" in flags:
             findings.append(rows[0]["assignment_method"])
         if "unknown_video_coverage" in flags:
             findings.append("Playback windows are unverified.")
-        if flags or len(changes) != 1:
+        if "cta" in changes:
+            findings.append("Buttons also differed across arms (" +
+                            " versus ".join(dict.fromkeys(d.ad["cta"] or "no button recorded" for d in members)) + ").")
+        if "coverage" in changes:
+            findings.append("The served intervals differ even if the source file is shared.")
+        languages = {}
+        for d in members:
+            copy = d.ad["ad_copy"] or ""
+            if any("ఀ" <= ch <= "౿" for ch in copy):
+                languages[d.key[0]] = "Telugu"
+            elif any("ऀ" <= ch <= "ॿ" for ch in copy) and d.scope["language"] == "mr-IN":
+                languages[d.key[0]] = "Marathi"
+        if languages:
+            settings = ", ".join(dict.fromkeys(d.scope["language"] for d in members))
+            findings.append("Audience language setting " + settings + ". " +
+                            " versus ".join(dict.fromkeys(f"{d.key[0]} {languages.get(d.key[0], 'English')} copy"
+                                                        for d in members)) + ".")
+            if "cta" in changes:
+                findings.append("The translation and CTA effects cannot be separated.")
+            elif changes == ["copy"] and not flags:
+                findings.append("The test isolates this translation within that audience.")
+        if set(flags) - {"unknown_video_coverage"} or len(changes) != 1:
             findings.append("Compare whole deliveries only. The evidence cannot isolate a single creative effect.")
+        elif changes == ["copy"] and "unknown_video_coverage" in flags:
+            findings.append("Compare the captions conditional on equal playback. No specific scene can be credited.")
         elif changes == ["copy"]:
             findings.append("Copy is the only observed difference. Any lift applies to this tested audience and placement.")
         else:
@@ -231,9 +260,14 @@ def render(packet, plan):
             if clearance.get("rendering"):
                 action += " Rendering " + clearance["rendering"] + ". " + clearance["reason"]
             if clearance:
-                detail = f"{detail} Copy ‘{info['copy']}’ CTA ‘{info['cta']}’."
+                detail = f"{detail} Copy ‘{info['copy']}’ CTA ‘{info['cta'] or 'no button recorded'}’."
                 cite(ad, detail)
+            if clearance and clearance["approved"] is True and d.key not in funded:
+                action += " Preserve the approved cue for a later eligible booking."
+            if clearance.get("rendering") == "top 76%":
+                action += " Keep the supplied caption and CTA unchanged. The crop has no measured lift."
             creative.append(dict(ad_variant_id=ad, element="placement creative", scope_id=scope,
+                                 delivery_id=i, cta=info["cta"],
                                  proposed_change=action, reference=detail, windows_ms=info["recorded_windows_ms"],
                                  segment_engagement=info["segment_engagement"], audience_language=info["audience_language"]))
     rationale = ["Book " + ", ".join(reasons) + "." if reasons else "Hold the entire budget.",
@@ -284,6 +318,20 @@ def render(packet, plan):
             rationale.append(f"Hold ${balance:g}. Only one complete reservation is permitted.")
         else:
             rationale.append(f"Hold ${balance:g} until additional eligible capacity or qualifying evidence clears the limits.")
+    for d in packet.deliveries:
+        gate = plan.get("clearance", {}).get(d.delivery_id)
+        if not gate or gate["observation"]["tag"] != "storefront":
+            continue
+        if gate.get("rendering") == "top 76%":
+            rationale.append("Use only the top 76% with unchanged copy and CTA. This removes the Waluj Mahanagar "
+                             "footer. Historical results apply to the original artwork.")
+        elif gate.get("rendering") == "full":
+            rationale.append("The mandatory full image shows Waluj Mahanagar. Require corrected Nashik artwork "
+                             "or signed permission to remove the conflicting address before spending.")
+        else:
+            rationale.append("The caption names Panchvati but the footer names Waluj Mahanagar. "
+                             "Resolve the address conflict with the client before trafficking.")
+        break
     test = plan["experiment"]
     if test:
         if "estimated_cost_usd" in test:
@@ -295,9 +343,23 @@ def render(packet, plan):
             elif test.get("feasible") is False:
                 rationale.append("Defer because no slot meets both enrollment and reporting constraints.")
         base = next(d for d in packet.deliveries if d.key == (test["ad_variant_id"], test["scope_id"]))
+        reference = base.ad["ad_copy"]
+        gate = plan.get("clearance", {}).get(base.delivery_id)
+        if gate:
+            reference = gate["observation"]["detail"] + " " + reference
+            if gate.get("requirement") == "working pickup-time" and "later test" in req.question:
+                segments = plan["creatives"][base.delivery_id]["segment_engagement"]
+                best = max((s for s in segments if s["clicks_per_100"] is not None),
+                           key=lambda s: s["clicks_per_100"])
+                start, end = best["interval_ms"]
+                reference += (f" Peak CTA clicks per 100 starts at {start/1000:g}–{end/1000:g}s "
+                              f"({best['cta_clicks']}/{best['playbacks_at_start']}, {best['clicks_per_100']:.2f}%). "
+                              "This supports a test hypothesis. Fulfilled orders still determine spend.")
+        if "awaiting approval" in req.question:
+            rationale.append("The draft test awaits approval and contributes no evidence to current spend.")
         cite(base.key[0], base.ad["ad_copy"])
-        creative.append(dict(ad_variant_id=base.key[0], element="future test only",
-                             proposed_change=test["varied"][0], reference=base.ad["ad_copy"]))
+        creative.append(dict(ad_variant_id=base.key[0], element="future test only", scope_id=base.key[1],
+                             proposed_change=test["varied"][0], reference=reference))
     rationale.append(benchmark(packet, cite, creative))
     tests = comparisons(packet, plan, metrics, cite)
     if refs.keys() - packet.source_ids():

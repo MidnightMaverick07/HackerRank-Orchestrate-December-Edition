@@ -142,14 +142,28 @@ def proposal(packet, plan):
     funded = {(a["ad_variant_id"], a["scope"]["scope_id"]) for a in plan["allocations"]}
     candidates = [d for d in packet.deliveries if d.key in funded and
                   (not region or d.scope["region"] == region[1])]
-    if conditional:
+    second = re.search(r"shared cap covers ad_\d+ and (ad_\d+)", q)
+    if "second variant" in q and second:
+        candidates = [d for d in packet.deliveries if d.scope["eligible"] and d.key[0] == second[1]]
+    elif conditional:
         candidates = matches
     elif costs.get("quote_id"):
         candidates = [d for d in packet.deliveries if d.limit and d.limit["limit_id"] == costs["quote_id"]]
-    elif "Seattle" in q and "different assignment" not in q:
+    elif "Seattle" in q and not plan.get("clearance") and "different assignment" not in q:
         candidates = [d for d in packet.deliveries if d.scope["region"] == "Seattle" and d.segments]
-    base = candidates[0] if candidates else None
+    if not candidates:
+        raise ValueError(f"No eligible test base for {req.case_id}")
+    base = candidates[0]
+    gate = plan.get("clearance", {}).get(base.delivery_id)
+    fixed = ["eligible audience", "placement", "offer", "destination", "CTA",
+             "approved placement cues", "spend per arm", "measurement window"]
+    assignment = "Randomize eligible subjects equally into disjoint concurrent arms after approval."
+    extra = {}
     edit = EDITS[req.campaign_id.split("_")[-1]]
+    if "finance-specific examples" in q:
+        edit = "Open with ‘Can two banking teams reuse the same payments API?’ Keep the FinServ guide and download flow unchanged."
+    if "second variant" in q:
+        fixed.append(f"Run both versions of {base.key[0]} in {base.scope['region']} on {base.scope['channel']}.")
     if "different assignment" in q:
         if plan.get("pooled"):
             return None
@@ -160,25 +174,65 @@ def proposal(packet, plan):
         edit = "Run the starter tests after your change and before submitting the review."
     if "delivery-message" in q:
         edit = "Add ‘Check delivery terms for your first order’ without offering a discount."
+    if "clean comparison if needed" in q and gate and gate.get("rendering"):
+        if any(arm["status"] == "pooled" for arm in plan["pooled"]):
+            return None
+        other = next(d for d in packet.deliveries if d.scope["eligible"] and d.key != base.key)
+        edit = f"Compare the supplied {other.key[0]} caption unchanged against {base.key[0]}. Only the opening line differs."
+        extra["treatment_ad_variant_id"] = other.key[0]
+        extra["treatment_copy"] = other.ad["ad_copy"]
+        fixed.append("Use the approved top 76% crop in both arms.")
+        assignment += " Assign each shopper one code on a locked panel. Exclude countertop QR replenishment and deduplicate paid receipts."
+    if "household eligibility audit" in q or "reconstruct the opening-line experiment" in q:
+        if any(arm["status"] == "pooled" for arm in plan["pooled"]):
+            return None
+        other = next(d for d in packet.deliveries if d.assignments and d.key != base.key and d.scope["eligible"])
+        edit = "Prepend only ‘" + other.ad["ad_copy"].splitlines()[0] + "’"
+        unit = "household across devices" if "household" in q else "developer across linked accounts"
+        assignment += f" Lock one assignment per {unit} before delivery. No replacement traffic."
+        fixed.append("identical media and playback interval")
+    if "return risk in a follow-up" in q:
+        if any(arm["status"] == "pooled" and arm["secondary"]["meets_limit"] for arm in plan["pooled"]):
+            return None
+        edit = "Prepend ‘Check your measurements against the Air Monarch IV size guide before ordering.’"
+        fixed.append("full return and retained-order reconciliation window")
+    if "revise the comparison" in q and plan.get("pooled"):
+        # A pending batch requires settlement. A complete batch already answers the question.
+        return None
+    if gate and gate.get("requirement") == "caption-only placement":
+        edit = "Replace ‘On a tight break?’ with ‘Want to choose your pickup time?’"
+        extra["treatment_copy"] = base.ad["ad_copy"].replace("On a tight break?", "Want to choose your pickup time?")
+        fixed.extend(["no attached media", "Install Now", "participating-store condition"])
+    if gate and gate.get("requirement") == "working pickup-time" and "later test" in q:
+        fixed.extend(["unchanged caption", "order-ahead message", "total duration"])
+    if "both publishing statuses" in q:
+        edit = "Append ‘After publishing, confirm both channels are live in the preview.’"
+        fixed.append("original opening and proof format")
     if "rollout-ready creative" in q:
-        edit = "Change only the final caption sentence to ‘" + {
+        line = {
             "01":"Check your dresser model first.", "03":"Choose a participating store for pickup.",
             "05":"Get the guide for your team.", "06":"Check all four phones before transferring.",
             "08":"Check your device condition first.", "09":"See how switching works.",
-            "18":"Check local delivery availability.", "19":("మీ పిన్ కోడ్ తనిఖీ చేయండి." if base and re.search(r"[ఀ-౿]", base.ad["ad_copy"]) else "Check your PIN code."),
+            "18":"Check local delivery availability.", "19":("మీ పిన్ కోడ్ తనిఖీ చేయండి." if re.search(r"[ఀ-౿]", base.ad["ad_copy"]) else "Check your PIN code."),
             "20":"Check your size before ordering.", "23":"Complete your test checkout.",
             "24":"Verify your workflow before publishing.", "25":"Check the fit before ordering.",
             "27":"Check your local selection.", "29":"Run the tests before review.",
             "30":"Verify your first workflow output."
-        }.get(req.campaign_id[-2:], "Check eligibility first.") + "’"
+        }[req.campaign_id[-2:]]
+        edit = f"Append one caption sentence ‘{line}’"
+        extra["treatment_copy"] = base.ad["ad_copy"].rstrip() + " " + line
+        fixed.extend(["existing caption verbatim", "same media, order and playback interval"])
+    if gate:
+        if gate["approved"] is not True:
+            raise ValueError(f"Unapproved test base for {req.case_id}")
+        fixed.append(gate["observation"]["detail"])
+        extra["control_cta"] = base.ad["cta"]
     goal = {"cost_per_outcome":"lower cost per qualifying outcome", "net_value":"higher net contribution",
             "max_confirmed_outcomes":"more confirmed outcomes"}[req.objective]
     return dict(status="proposed", comparison_id=None, arms=["current approved version", edit],
-                ad_variant_id=base.key[0] if base else None,
-                scope_id=base.key[1] if base else None, varied=[edit],
-                held_fixed=["eligible audience", "placement", "offer", "destination", "CTA",
-                            "approved placement cues", "spend per arm", "measurement window"],
-                assignment="Randomize eligible subjects equally into disjoint concurrent arms after approval.",
+                ad_variant_id=base.key[0],
+                scope_id=base.key[1], varied=[edit],
+                held_fixed=fixed, assignment=assignment, **extra,
                 decision_rule=f"Switch only after both arms settle with {goal} for {req.success_event} "
                               f"and treatment {req.secondary_metric} {req.secondary_operator} {req.secondary_limit_pct}%.",
                 **costs)
