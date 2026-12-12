@@ -8,6 +8,7 @@ python3 -m pip install -r code/requirements.txt
 python3 code/main.py --mode inspect
 python3 code/main.py --mode sample
 python3 code/main.py --mode diagnose --traces runs/numeric-01
+python3 code/main.py --mode generate --traces runs/scored-01
 python3 code/main.py --mode diagnose --case case_71 --review-dir runs/jbl-01
 python3 -m unittest discover -s code/tests -t code
 ```
@@ -19,7 +20,7 @@ worked plans enter only the sample checker.
 
 ## Reading the results
 
-* Each trace includes the evidence available at the cutoff, a numerical proposal and checker findings.
+* Each trace includes the evidence available at the cutoff, a numerical proposal, the rendered recommendation and checker findings.
 * A null allocation list means the planner deferred authorization. An empty list means the numerical rules support no spend. Review flags can accompany a numerical proposal.
 * Divisible spending uses integer cents and assumes constant marginal qualifying outcomes per historical dollar. Net-value requests subtract media once. Signed blocks use whole projections. The two-market parser supports the release's specific standalone and bundle format.
 * The evaluator independently queries original records to check funded lines and budget constraints. The sample comparison checks placements, balances and reported metrics. It does not grade narratives or prove scored optimality.
@@ -29,7 +30,18 @@ worked plans enter only the sample checker.
 
 ## Remaining release work
 
-Extend visual and audio adjudication, proposed test feasibility, evidence-backed explanations, output serialization, full agent verdicts and usage reporting. No submission CSV or final reports are produced by these development commands.
+Generate mode writes the repository-root `output.csv` only after a full scored run,
+automated checks and a CSV read-back. With the trace option it also writes one JSONL
+per request and an evaluation directory containing automated verdicts and runtime
+model usage. Choose a fresh folder each time. These outputs stay outside Git.
+A failed run can leave diagnostics and the previous CSV in place. Check the exit code.
+
+Test quotes use the balance after rollout. Dated slots use day zero, whole delivery
+days and a reporting lag. The signed quote parser and proposed edits cover known
+release wording. Check whether edits address each request, especially peer inspiration,
+language, media cues and assignment validity. A passing verdict checks structure and
+arithmetic and cannot establish that every explanation is persuasive or complete.
+Review these outputs before staging the final submission under SUBMISSION.md.
 
 ## Reviewed assets and pooled results
 
