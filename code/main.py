@@ -14,6 +14,7 @@ from campaign.experiments import proposal
 from campaign.reporting import render, publish
 from evaluation.main import Checker
 from evaluation.output import check_row, reports
+from evaluation.optimality import verify
 
 
 def run(root, sample, case_id=None, traces=None, review_dir=None, output=None):
@@ -47,7 +48,11 @@ def run(root, sample, case_id=None, traces=None, review_dir=None, output=None):
                 export_review(archive, packet, review_dir)
             issues = checker.check(req, plan)
             row = None
+            quality = None
             if plan["allocations"] is not None:
+                quality = verify(packet, plan)
+                if not quality["verified"]:
+                    issues.append("objective mismatch")
                 row = render(packet, plan)
                 issues.extend(check_row(packet, plan, row))
                 rows.append(row)
@@ -58,7 +63,7 @@ def run(root, sample, case_id=None, traces=None, review_dir=None, output=None):
             if traces:
                 # Exclusive creation prevents different runs overwriting evidence.
                 with (traces / f"{req.case_id}.jsonl").open("x", encoding="utf-8") as f:
-                    for stage, data in [("evidence", asdict(packet)), ("proposal", plan), ("recommendation", row), ("checks", issues)]:
+                    for stage, data in [("evidence", asdict(packet)), ("proposal", plan), ("recommendation", row), ("optimality", quality), ("checks", issues)]:
                         f.write(json.dumps(dict(stage=stage, data=data), default=str,
                                            ensure_ascii=False, allow_nan=False) + "\n")
             if case_id:

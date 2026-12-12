@@ -64,3 +64,18 @@ Repeated deliveries require matching assignment records. The planner uses the
 combined spend and qualifying counts of a supported arm and weights the secondary
 rate by cohort size. The checker separately retrieves the arm membership and
 latest reports from the SQLite files. Unsettled treatments stay unfunded.
+
+## Objective verification
+
+The optimality trace stage recomputes the objective from the cutoff packet with
+rational arithmetic. Divisible plans assume constant returns within each cap.
+For nested or disjoint spending groups, filling higher-return lines first is
+optimal because lower-return cents can be exchanged within each enclosing cap.
+Crossing groups fail verification. Fixed bookings and two-market packages are
+checked by enumeration including the no-spend option.
+
+The verifier shares the signed contribution and package parsers, media approvals,
+pending-cohort bounds and evidence packet with the planner. It assumes repeated
+placements in this release are assigned batches, with separate SQL checks on
+funded pooled arms. Agreement tests optimization under these inputs. It does
+not validate the underlying creative judgments or predict future performance.
